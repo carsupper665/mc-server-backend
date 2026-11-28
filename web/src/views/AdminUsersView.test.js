@@ -8,7 +8,8 @@ import api from '../api';
 
 const messages = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }));
 vi.mock('naive-ui', async () => ({ ...await vi.importActual('naive-ui'), useMessage: () => messages }));
-vi.mock('vue-router', () => ({ RouterLink: { name: 'RouterLink', props: ['to'], template: '<a><slot /></a>' } }));
+const replace = vi.hoisted(() => vi.fn());
+vi.mock('vue-router', () => ({ useRouter: () => ({ replace }) }));
 vi.mock('../api', async () => ({ default: { get: vi.fn(), post: vi.fn() }, getSanitizedErrorMessage: (await vi.importActual('../utils/errorMapping')).extractAndSanitizeError }));
 
 const rootUser = { id: 1, username: 'root', display_name: 'Root', email: 'root@example.test', role: 6, is_fgf: false, created_at: '2026-11-01T00:00:00Z' };
@@ -34,14 +35,7 @@ const mountAs = async user => {
     await flushPromises();
     return wrapper.vm.$.setupState;
 };
-const asRoot = () => mountAs({ userId: '1', username: 'root', role: 6 });
-
-it('shows no permission and does not call the admin API for non-Root', async () => {
-    await mountAs({ userId: '2', username: 'alice', role: 1 });
-    expect(wrapper.text()).toContain('沒有權限查看此頁面');
-    expect(api.get).not.toHaveBeenCalled();
-    expect(wrapper.findComponent({ name: 'DataTable' }).exists()).toBe(false);
-});
+const asRoot = () => mountAs({ userId: '1', username: 'root', role: 6, permissions: { unlimited: true } });
 
 it('lists users with role names and FGF flag for Root', async () => {
     const state = await asRoot();
@@ -110,9 +104,15 @@ it('asks again before Root changes its own role', async () => {
     await state.submitEdit();
     expect(api.post).not.toHaveBeenCalled();
     expect(state.confirmSelfRole).toBe(true);
+    const auth = useAuthStore();
+    auth.fetchUser.mockImplementation(async () => {
+        auth.user = { userId: '1', permissions: { can_add_user: false } };
+    });
     await state.sendEdit();
     expect(api.post).toHaveBeenCalledWith('/op/v1/edit', { user_id: 1, new_role: 1 }, { silent: true });
-    expect(useAuthStore().fetchUser).toHaveBeenCalled();
+    expect(auth.fetchUser).toHaveBeenCalled();
+    expect(replace).toHaveBeenCalledWith({ name: 'Forbidden' });
+    expect(wrapper.findComponent({ name: 'DataTable' }).exists()).toBe(false);
 });
 
 it('resets passwords for local accounts only and requires matching 8+ chars', async () => {

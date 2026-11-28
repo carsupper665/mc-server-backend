@@ -54,10 +54,15 @@ const routes = [
                 component: () => import('../views/ProfileView.vue'),
             },
             {
-                // Root 專屬；非 Root 直接進網址時頁面自己顯示無權限
                 path: 'admin/users',
                 name: 'AdminUsers',
                 component: () => import('../views/AdminUsersView.vue'),
+                meta: { perm: 'can_add_user' },
+            },
+            {
+                path: 'forbidden',
+                name: 'Forbidden',
+                component: () => import('../views/ForbiddenView.vue'),
             }
         ],
         meta: { auth: true }
@@ -74,26 +79,23 @@ const router = createRouter({
     routes,
 });
 
-router.beforeEach(async (to, from, next) => {
+router.beforeEach(async (to) => {
     const authStore = useAuthStore();
-    const isLoginCallback = to.name === 'LoginCallback';
+    const { auth, guest, perm } = to.meta;
 
-    if (!authStore.user && to.meta.auth) {
+    if (perm || (auth && !authStore.user)) {
         try {
             await authStore.fetchUser({ skipAuthRedirect: true });
         } catch (e) {
             console.error('Failed to fetch user context:', e);
-            // If fetch fails, user is likely not authenticated
+            if (!authStore.isLoggedIn) return '/login';
+            if (perm) return { name: 'Forbidden' };
         }
     }
 
-    if (to.meta.auth && !authStore.isLoggedIn) {
-        next('/login');
-    } else if (to.meta.guest && authStore.isLoggedIn && !isLoginCallback) {
-        next('/');
-    } else {
-        next();
-    }
+    if (auth && !authStore.isLoggedIn) return '/login';
+    if (perm && !authStore.can(perm)) return { name: 'Forbidden' };
+    if (guest && authStore.isLoggedIn && to.name !== 'LoginCallback') return '/';
 });
 
 export default router;

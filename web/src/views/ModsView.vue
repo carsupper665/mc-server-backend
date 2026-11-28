@@ -5,9 +5,11 @@ import api, { getSanitizedErrorMessage } from '../api';
 import ModBrowser from '../components/ModBrowser.vue';
 import ModInstallModal from '../components/ModInstallModal.vue';
 import { useModInstallStore } from '../store/modInstall';
+import { useAuthStore } from '../store/auth';
 
 const message = useMessage();
 const modInstallStore = useModInstallStore();
+const auth = useAuthStore();
 
 const servers = ref([]);
 const loadingServers = ref(false);
@@ -34,6 +36,7 @@ const fetchServers = async () => {
 };
 
 const handleAddMod = (mod) => {
+  if (!auth.can('max_mods_count')) return;
   selectedMod.value = mod;
   showInstallModal.value = true;
   if (servers.value.length === 0 && !loadingServers.value) {
@@ -42,7 +45,7 @@ const handleAddMod = (mod) => {
 };
 
 const handleInstall = async ({ mod, server, versionId }) => {
-  if (!mod || !server) return;
+  if (!auth.can('max_mods_count') || !mod || !server) return;
   installing.value = true;
   try {
     await modInstallStore.enqueueModInstall({ mod, server, versionId });
@@ -55,9 +58,7 @@ const handleInstall = async ({ mod, server, versionId }) => {
   }
 };
 
-onMounted(() => {
-  fetchServers();
-});
+onMounted(fetchServers);
 </script>
 
 <template>
@@ -72,6 +73,7 @@ onMounted(() => {
     </n-space>
 
     <ModInstallModal
+      v-if="auth.can('max_mods_count')"
       v-model:show="showInstallModal"
       :mod="selectedMod"
       :servers="servers"

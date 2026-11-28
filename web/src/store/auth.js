@@ -52,13 +52,17 @@ export const useAuthStore = defineStore('auth', {
     getters: {
         isLoggedIn: (state) => !!state.user,
         displayName: (state) => state.user?.display_name?.trim() || state.user?.username || '',
-        isAdmin: (state) => state.user?.role === 6, // RoleRootUser
         roleName: (state) => roleName(state.user?.role),
         serverLimit: (state) => state.user?.permissions?.unlimited ? UNLIMITED_LABEL : state.user?.permissions?.max_server_count ?? '—',
         onlineLimit: (state) => state.user?.permissions?.unlimited ? UNLIMITED_LABEL : state.user?.permissions?.max_online_count ?? '—',
-        canCreateServer: (state) => (count) => {
-            const perm = state.user?.permissions;
-            return !!perm && (perm.unlimited || (perm.can_create_server && count < perm.max_server_count));
+        can: (state) => (permission) => {
+            const permissions = state.user?.permissions;
+            const value = permissions?.[permission];
+            return permissions?.unlimited === true || value === true || (typeof value === 'number' && value > 0);
+        },
+        canCreateServer() {
+            return (count) => this.can('can_create_server') &&
+                (this.can('unlimited') || count < this.user.permissions.max_server_count);
         },
     },
     actions: {
@@ -191,6 +195,7 @@ export const useAuthStore = defineStore('auth', {
                     this.clearAuthState();
                     throw err;
                 }
+                if (this.user) throw err;
                 this.user = fallback;
                 return fallback;
             }

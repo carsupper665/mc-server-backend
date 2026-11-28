@@ -7,6 +7,7 @@ import { NButton, NSelect } from 'naive-ui';
 import ServerDetailView from './ServerDetailView.vue';
 import ModsView from './ModsView.vue';
 import ModBrowser from '../components/ModBrowser.vue';
+import ModCard from '../components/ModCard.vue';
 import { useAuthStore } from '../store/auth';
 import { useModInstallStore } from '../store/modInstall';
 import api from '../api';
@@ -22,6 +23,7 @@ vi.mock('../components/MacroPanel.vue', () => ({ default: { template: '<div />' 
 vi.mock('../api/modrinth', () => ({
     searchMods: vi.fn().mockResolvedValue({ hits: [], total_hits: 0 }),
     getGameVersions: vi.fn().mockResolvedValue([]),
+    formatDownloads: String,
 }));
 vi.mock('../components/ModInstallModal.vue', () => ({ default: { name: 'ModInstallModal', props: ['show', 'mod', 'servers', 'presetServerId', 'installing'], template: '<div />' } }));
 
@@ -38,20 +40,21 @@ beforeEach(() => {
 });
 afterEach(() => { wrapper?.unmount(); vi.useRealTimers(); });
 
-const mountDetail = async ({ detail, status = 'stopped', user = { role: 1, permissions: { server_max_mem: 3 * GB, max_mods_count: 50 } }, extra = {} }) => {
+const mountDetail = async ({ detail, status = 'stopped', user = { role: 1, permissions: { server_max_mem: 3 * GB, max_mods_count: 50 } }, extra = {}, stubs = {} }) => {
     useAuthStore().user = user;
     api.get.mockImplementation(async url => {
-        if (url.includes('/status/')) return { status };
         if (url.includes('/details/')) return { server: { server_id: 'test', display_name: 'My Server', ...detail } };
         for (const [key, value] of Object.entries(extra)) if (url.includes(key)) return value;
+        if (url.includes('/status/')) return { status };
         return {};
     });
     wrapper = shallowMount(ServerDetailView, { props: { id: 'test' }, global: {
             plugins: [pinia],
             renderStubDefaultSlot: true,
             stubs: {
-                Card: { props: ['title'], template: '<div><span>{{ title }}</span><slot name="header" /><slot /></div>' },
+                Card: { props: ['title'], template: '<div><span>{{ title }}</span><slot name="header" /><slot name="header-extra" /><slot /></div>' },
                 ModBrowser: false,
+                ...stubs,
             },
         },
     });
@@ -81,13 +84,13 @@ it('shows MC version for Vanilla and both versions for Fabric', async () => {
     expect(wrapper.text()).toContain('0.16.9');
 });
 
-it('explains the Root-only JVM card and hides it from others', async () => {
+it('shows the JVM card warning only when editing is permitted', async () => {
     await mountDetail({ detail: { mod_loader: 'Vanilla' }, user: { role: 6, permissions: { unlimited: true } } });
-    expect(wrapper.text()).toContain('只有 Root 可以修改；參數錯誤可能導致伺服器無法啟動');
+    expect(wrapper.text()).toContain('參數錯誤可能導致伺服器無法啟動');
     wrapper.unmount();
     await mountDetail({ detail: { mod_loader: 'Vanilla' } });
     expect(wrapper.text()).not.toContain('JVM ARGS');
-    expect(wrapper.text()).not.toContain('只有 Root 可以修改');
+    expect(wrapper.text()).not.toContain('參數錯誤可能導致伺服器無法啟動');
 });
 
 it('shows installed mods against the mod limit and the add button only for modded servers', async () => {
@@ -252,4 +255,55 @@ it('shows the install error and a delete button when installation failed', async
     expect(wrapper.text()).toContain('sha1 mismatch');
     expect(wrapper.find('.install-delete-btn').exists()).toBe(true);
     expect(state.deleteDisabledReason).toBe('');
+});
+
+it.each([
+    ['Guest', { server_max_mem: GB, max_mods_count: 20 }, false, false],
+    ['Member', { server_max_mem: 3 * GB, max_mods_count: 50 }, false, false],
+    ['VIP', { server_max_mem: 8 * GB, max_mods_count: 256, can_back_up_server: true }, false, true],
+    ['Root', { unlimited: true }, true, true],
+    ['no permissions', undefined, false, false],
+    ['zero quotas', { server_max_mem: 0, max_mods_count: 0 }, false, false],
+])('shows server features according to the %s profile', async (role, permissions, editJvm, backup) => {
+    await mountDetail({ detail: { mod_loader: 'Fabric' }, user: { permissions }, stubs: { ServerBackups: false } });
+    const hasQuotas = role !== 'zero quotas' && role !== 'no permissions';
+    expect(wrapper.text().includes('JVM ARGS')).toBe(editJvm);
+    expect(wrapper.text().includes('儲存記憶體')).toBe(hasQuotas);
+    expect(wrapper.text()).toContain('START');
+
+    wrapper.get('.tab-switcher').findAllComponents(NButton).find(button => button.text() === 'MODS').vm.$emit('click');
+    await flushPromises();
+    expect(wrapper.find('.add-mod-btn').exists()).toBe(hasQuotas);
+
+    wrapper.get('.tab-switcher').findAllComponents(NButton).find(button => button.text() === 'BACKUPS').vm.$emit('click');
+    await flushPromises();
+    expect(wrapper.getComponent({ name: 'ServerBackups' }).text().includes('NEW')).toBe(backup);
+});
+
+it('disables adding mods when the loaded list is at the quota', async () => {
+    await mountDetail({
+        detail: { mod_loader: 'Fabric' },
+        user: { permissions: { max_mods_count: 1 } },
+        extra: { '/mod/list/': [{ mod_id: 'a' }] },
+    });
+    const modal = wrapper.getComponent({ name: 'ModInstallModal' });
+    wrapper.get('.tab-switcher').findAllComponents(NButton).find(button => button.text() === 'MODS').vm.$emit('click');
+    await flushPromises();
+    expect(wrapper.getComponent('.add-mod-btn').props('disabled')).toBe(true);
+    expect(wrapper.text()).toContain('已達模組數量上限');
+    expect(wrapper.getComponent({ name: 'ModInstallModal' }).vm).toBe(modal.vm);
+});
+
+it.each([undefined, 0, 10])('shows the standalone mod install action with a quota of %s', async limit => {
+    useAuthStore().user = { permissions: { max_mods_count: limit } };
+    searchMods.mockResolvedValueOnce({ hits: [{ project_id: 'test', title: 'Test Mod' }], total_hits: 1 });
+    wrapper = shallowMount(ModsView, { global: {
+        plugins: [pinia],
+        renderStubDefaultSlot: true,
+        stubs: { ModBrowser: false, ModCard: false },
+    } });
+    await flushPromises();
+    expect(wrapper.getComponent(ModCard).text()).toContain('Test Mod');
+    expect(wrapper.find('button[aria-label="Add mod"]').exists()).toBe(limit === 10);
+    expect(wrapper.findComponent({ name: 'ModInstallModal' }).exists()).toBe(limit === 10);
 });

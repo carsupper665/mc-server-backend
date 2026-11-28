@@ -32,8 +32,8 @@ const auth = useAuthStore();
 const backups = ref([]);
 const loading = ref(false);
 
-const canBackup = computed(() => !!auth.user?.permissions?.can_back_up_server);
-const unlimited = computed(() => !!auth.user?.permissions?.unlimited);
+const canBackup = computed(() => auth.can('can_back_up_server'));
+const unlimited = computed(() => auth.can('unlimited'));
 const maxBackups = computed(() => auth.user?.permissions?.max_back_up_count);
 const backupLimitText = computed(() => (unlimited.value ? UNLIMITED_LABEL : maxBackups.value ?? '—'));
 
@@ -211,7 +211,7 @@ defineExpose({ fetchBackups });
       </template>
       <template #header-extra>
         <n-button 
-          v-if="auth.user?.permissions?.can_back_up_server"
+          v-if="canBackup"
           size="tiny" 
           tertiary 
           :disabled="isBackingUp"
@@ -236,7 +236,7 @@ defineExpose({ fetchBackups });
         <div v-else-if="backups.length === 0" class="empty-backups">No backups found</div>
         <div v-for="b in backups" :key="b.name" class="backup-item">
           <n-text class="backup-name">{{ b.name }}</n-text>
-          <n-button v-if="auth.user?.permissions?.can_back_up_server" size="tiny" ghost type="warning" @click="openRecoverModal(b)"> 還原 </n-button>
+          <n-button v-if="canBackup" size="tiny" ghost type="warning" @click="openRecoverModal(b)"> 還原 </n-button>
         </div>
       </div>
     </n-card>

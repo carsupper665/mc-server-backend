@@ -25,6 +25,7 @@ watch(() => installs.jobs.filter(job => ['completed', 'failed'].includes(job.sta
 
 const servers = ref([]);
 const loading = ref(false);
+const creationLimitReason = computed(() => auth.canCreateServer(servers.value.length) ? '' : '已達伺服器數量上限');
 const showCreateModal = ref(false);
 const creating = ref(false);
 const isDeploying = ref(false);
@@ -274,11 +275,14 @@ onMounted(() => {
               <template #icon><n-icon><ReloadOutlined /></n-icon></template>
               REFRESH
             </n-button>
-            <ModpackImport @submitted="fetchServers" />
-            <n-button type="primary" :disabled="loading || !auth.canCreateServer(servers.length)" @click="showCreateModal = true">
-              <template #icon><n-icon><PlusOutlined /></n-icon></template>
-              DEPLOY NEW SERVER
-            </n-button>
+            <template v-if="auth.can('can_create_server')">
+              <ModpackImport :disabled="loading || !!creationLimitReason" @submitted="fetchServers" />
+              <n-button type="primary" :disabled="loading || !!creationLimitReason" @click="showCreateModal = true">
+                <template #icon><n-icon><PlusOutlined /></n-icon></template>
+                DEPLOY NEW SERVER
+              </n-button>
+              <n-text v-if="!loading && creationLimitReason" depth="3">{{ creationLimitReason }}</n-text>
+            </template>
           </n-space>
         </n-space>
       </div>
@@ -309,7 +313,7 @@ onMounted(() => {
       </n-spin>
     </n-space>
 
-    <n-modal v-model:show="showCreateModal" preset="card" :style="{ width: 'min(500px, 94vw)' }" title="DEPLOY NEW INSTANCE">
+    <n-modal v-if="auth.can('can_create_server')" v-model:show="showCreateModal" preset="card" :style="{ width: 'min(500px, 94vw)' }" title="DEPLOY NEW INSTANCE">
       <!-- 部署中 Loading 動畫 -->
       <template v-if="isDeploying">
         <MinecraftLoader :message="deployMessage" />

@@ -19,9 +19,9 @@ const limitRows = computed(() => {
     if (unlimited) return UNLIMITED_LABEL;
     return value == null ? '—' : format(value);
   };
-  const flag = (value) => {
-    if (!unlimited && value == null) return '—';
-    return unlimited || value ? '可以' : '不可以';
+  const flag = (permission) => {
+    if (!unlimited && perm?.[permission] == null) return '—';
+    return authStore.can(permission) ? '可以' : '不可以';
   };
   return [
     { label: '單台記憶體上限', value: limit(perm?.server_max_mem, formatMemoryGB) },
@@ -29,8 +29,8 @@ const limitRows = computed(() => {
     { label: '同時運行上限', value: limit(perm?.max_online_count) },
     { label: '模組數量上限', value: limit(perm?.max_mods_count) },
     { label: '備份數量上限', value: limit(perm?.max_back_up_count) },
-    { label: '建立備份', value: flag(perm?.can_back_up_server) },
-    { label: '修改 JVM 參數', value: flag(perm?.can_edit_server_args) },
+    { label: '建立備份', value: flag('can_back_up_server') },
+    { label: '修改 JVM 參數', value: flag('can_edit_server_args') },
   ];
 });
 </script>

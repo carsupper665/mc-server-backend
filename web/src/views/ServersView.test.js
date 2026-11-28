@@ -38,6 +38,8 @@ it.each([
     expect(wrapper.text()).toContain(`伺服器數 ${count} / ${limit}`);
     const deploy = wrapper.findAllComponents({ name: 'Button' }).find(button => button.text().includes('DEPLOY NEW SERVER'));
     expect(deploy.props('disabled')).toBe(disabled);
+    expect(wrapper.getComponent({ name: 'ModpackImport' }).props('disabled')).toBe(disabled);
+    expect(wrapper.text().includes('已達伺服器數量上限')).toBe(disabled);
     if (!unlimited && count === 5) {
         api.get.mockResolvedValue([]);
         await wrapper.findAllComponents({ name: 'Button' }).find(button => button.text().includes('REFRESH')).vm.$emit('click');
@@ -122,4 +124,13 @@ it('sends loader_version for Forge and labels install states', async () => {
     expect(api.post).toHaveBeenCalledWith('/api/v1/server/create',
         { server_type: 'Forge', server_ver: '1.20.1', display_name: 'forge', loader_version: '47.3.0' },
         { silent: true });
+});
+
+it('hides deployment and modpack import without permission', async () => {
+    useAuthStore().user = { permissions: { can_create_server: false, max_server_count: 10 } };
+    api.get.mockResolvedValue([]);
+    wrapper = shallowMount(ServersView, { global: { plugins: [pinia], renderStubDefaultSlot: true } });
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('DEPLOY NEW SERVER');
+    expect(wrapper.findComponent({ name: 'ModpackImport' }).exists()).toBe(false);
 });

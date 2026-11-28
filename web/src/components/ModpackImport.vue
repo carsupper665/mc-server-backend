@@ -6,6 +6,7 @@ import ModpackFileBrowser from './ModpackFileBrowser.vue';
 import { useModInstallStore } from '../store/modInstall';
 import { readMRPack, buildMRPack, formatPackSize, overrideText } from '../utils/mrpack';
 
+const props = defineProps({ disabled: Boolean });
 const emit = defineEmits(['submitted']);
 const message = useMessage();
 const installs = useModInstallStore();
@@ -96,7 +97,7 @@ async function prepare() {
 }
 
 async function submit() {
-  if (submitting.value) return;
+  if (submitting.value || props.disabled) return;
   submitting.value = true;
   try {
     const result = await api.post('/api/v1/server/modpack/import', prepared.value.blob, { silent: true, timeout: 0, headers: { 'Content-Type': 'application/x-modrinth-modpack+zip' } });
@@ -113,7 +114,7 @@ async function submit() {
 </script>
 
 <template>
-  <n-button @click="open">匯入 .mrpack</n-button>
+  <n-button :disabled="disabled" @click="open">匯入 .mrpack</n-button>
   <n-modal v-model:show="show" preset="card" title="匯入伺服器整合包" :style="{ width: 'min(900px, 94vw)' }" :mask-closable="!loading" :closable="!loading && !submitting">
     <n-spin :show="loading">
       <n-space vertical :size="16">
@@ -131,7 +132,7 @@ async function submit() {
           <ModpackFileBrowser v-model:selected="selectedEntries" :entries="browserEntries" @edit="editEntry" />
           <n-text depth="3">共用覆寫先套用，伺服器覆寫後套用。文字設定可編輯（上限 1 MiB）。</n-text>
           <n-alert v-if="prepared" :type="error ? 'warning' : 'info'">修改後上傳 {{ formatPackSize(prepared.blob.size) }} · 解壓 {{ formatPackSize(prepared.expandedSize) }}</n-alert>
-          <n-button type="primary" :disabled="!name.trim() || loading" @click="prepare">檢查大小並提交</n-button>
+          <n-button type="primary" :disabled="!name.trim() || loading || disabled" @click="prepare">檢查大小並提交</n-button>
         </template>
       </n-space>
     </n-spin>
@@ -143,7 +144,7 @@ async function submit() {
       <n-button type="primary" @click="edits[editing.path] = editText; editing = null">套用修改</n-button>
     </template>
   </n-modal>
-  <n-modal v-model:show="confirming" preset="dialog" title="確認建立伺服器？" positive-text="確認匯入" negative-text="返回修改" :loading="submitting" :closable="!submitting" :mask-closable="!submitting" :close-on-esc="!submitting" :negative-button-props="{ disabled: submitting }" @positive-click="submit" @negative-click="confirming = false">
+  <n-modal v-model:show="confirming" preset="dialog" title="確認建立伺服器？" positive-text="確認匯入" :positive-button-props="{ disabled }" negative-text="返回修改" :loading="submitting" :closable="!submitting" :mask-closable="!submitting" :close-on-esc="!submitting" :negative-button-props="{ disabled: submitting }" @positive-click="submit" @negative-click="confirming = false">
     將建立「{{ name }}」，安裝 {{ files.length }} 個下載檔案、套用 {{ overrides.length }} 個覆寫檔。
     <div v-if="prepared">上傳 {{ formatPackSize(prepared.blob.size) }}。確認後開始背景安裝。</div>
   </n-modal>

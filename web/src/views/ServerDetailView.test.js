@@ -87,9 +87,10 @@ it('loads memory inputs and saves xmx without empty xms', async () => {
     wrapper.unmount();
     pinia = createPinia();
     setActivePinia(pinia);
-    wrapper = shallowMount(ServerDetailView, { props: { id: 'test' }, global: { plugins: [pinia] } });
+    wrapper = shallowMount(ServerDetailView, { props: { id: 'test' }, global: { plugins: [pinia], renderStubDefaultSlot: true } });
     await flushPromises();
 
+    useAuthStore().user = { permissions: { server_max_mem: 3 * gb } };
     const state = wrapper.vm.$.setupState;
     expect(state.memoryXmx).toBe('2G');
     expect(state.memoryXms).toBe('1G');
@@ -105,7 +106,7 @@ it('loads memory inputs and saves xmx without empty xms', async () => {
     expect(messages.success).toHaveBeenCalledWith(expect.stringContaining('下次啟動生效'));
 });
 
-it('shows JVM args editor only for Root and saves args', async () => {
+it('shows the JVM args editor according to permissions and saves args', async () => {
     api.get.mockImplementation(async url => {
         if (url.includes('/status/')) return { status: 'stopped' };
         if (url.includes('/details/')) {
@@ -117,20 +118,20 @@ it('shows JVM args editor only for Root and saves args', async () => {
     wrapper.unmount();
     pinia = createPinia();
     setActivePinia(pinia);
-    useAuthStore().user = { role: 1, username: 'member' };
-    wrapper = shallowMount(ServerDetailView, { props: { id: 'test' }, global: { plugins: [pinia] } });
+    useAuthStore().user = { role: 6, permissions: { can_edit_server_args: false } };
+    wrapper = shallowMount(ServerDetailView, { props: { id: 'test' }, global: { plugins: [pinia], renderStubDefaultSlot: true } });
     await flushPromises();
-    expect(wrapper.vm.$.setupState.isRoot).toBe(false);
+    expect(wrapper.find('.jvm-note').exists()).toBe(false);
 
     wrapper.unmount();
     pinia = createPinia();
     setActivePinia(pinia);
-    useAuthStore().user = { role: 6, username: 'root' };
-    wrapper = shallowMount(ServerDetailView, { props: { id: 'test' }, global: { plugins: [pinia] } });
+    useAuthStore().user = { role: 1, permissions: { can_edit_server_args: true } };
+    wrapper = shallowMount(ServerDetailView, { props: { id: 'test' }, global: { plugins: [pinia], renderStubDefaultSlot: true } });
     await flushPromises();
 
     const state = wrapper.vm.$.setupState;
-    expect(state.isRoot).toBe(true);
+    expect(wrapper.find('.jvm-note').exists()).toBe(true);
     expect(state.jvmArgs).toBe('-XX:+UseG1GC');
 
     state.jvmArgs = '-Xlog:gc';

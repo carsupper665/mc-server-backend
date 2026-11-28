@@ -3,6 +3,9 @@ import { computed } from 'vue';
 import { NCard, NTag, NSpace, NIcon, NAvatar, NText, NEllipsis } from 'naive-ui';
 import { DownloadOutlined, HeartOutlined, PlusOutlined } from '@vicons/antd';
 import { formatDownloads } from '../api/modrinth';
+import { useAuthStore } from '../store/auth';
+
+const auth = useAuthStore();
 
 const props = defineProps({
   mod: {
@@ -56,7 +59,7 @@ const handleAdd = (event) => {
     :bordered="false"
     @click="handleClick"
   >
-    <button class="add-button" type="button" @click.stop="handleAdd" aria-label="Add mod">
+    <button v-if="auth.can('max_mods_count')" class="add-button" type="button" @click.stop="handleAdd" aria-label="Add mod">
       <n-icon :size="18"><PlusOutlined /></n-icon>
     </button>
     <div class="mod-content">

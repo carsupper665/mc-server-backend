@@ -86,7 +86,7 @@ const adminMenuOption = {
   }
 };
 
-const menuOptions = computed(() => (authStore.isAdmin ? [...baseMenuOptions, adminMenuOption] : baseMenuOptions));
+const menuOptions = computed(() => (authStore.can('can_add_user') ? [...baseMenuOptions, adminMenuOption] : baseMenuOptions));
 
 const userOptions = [
   {

@@ -55,13 +55,12 @@ const props = defineProps({
 const message = useMessage();
 const activityLog = useActivityLogStore();
 const authStore = useAuthStore();
-const isRoot = computed(() => authStore.isAdmin);
 const installs = useModInstallStore();
 const router = useRouter();
 
 // 角色上限（/user/me 的 permissions）；Root 顯示「不限」
 const permissions = computed(() => authStore.user?.permissions || null);
-const unlimited = computed(() => !!permissions.value?.unlimited);
+const unlimited = computed(() => authStore.can('unlimited'));
 const limitText = (value, format = v => v) => {
   if (unlimited.value) return UNLIMITED_LABEL;
   return value == null ? '—' : format(value);
@@ -149,6 +148,7 @@ const syncJvmArgsInput = detail => {
 };
 
 const saveMemory = async () => {
+  if (!authStore.can('server_max_mem')) return;
   const xmx = memoryXmx.value.trim();
   if (!xmx) {
     message.error('請填寫 Xmx');
@@ -170,6 +170,7 @@ const saveMemory = async () => {
 };
 
 const saveJvmArgs = async () => {
+  if (!authStore.can('can_edit_server_args')) return;
   jvmArgsSaving.value = true;
   try {
     await api.post(`/api/v1/server/args/${props.id}`, { args: jvmArgs.value }, { silent: true });
@@ -384,6 +385,8 @@ const fetchProperties = async () => {
 };
 
 const mods = ref([]);
+const modLimitReached = computed(() => !unlimited.value &&
+  mods.value.length >= permissions.value?.max_mods_count);
 const modsLoading = ref(false);
 const modSearch = ref('');
 const placeholderIcon = 'https://cdn.modrinth.com/placeholder.svg';
@@ -443,11 +446,13 @@ const modInstalling = ref(false);
 const installTargets = computed(() => (serverDetails.value ? [serverDetails.value] : []));
 
 const openModInstall = mod => {
+  if (!authStore.can('max_mods_count') || modLimitReached.value) return;
   selectedMod.value = mod;
   showInstallModal.value = true;
 };
 
 const handleModInstall = async ({ mod, server: target, versionId }) => {
+  if (!authStore.can('max_mods_count') || modLimitReached.value) return;
   if (!mod || !target) return;
   modInstalling.value = true;
   try {
@@ -747,16 +752,16 @@ onMounted(() => {
                   <n-text depth="3">Xms（可留空）</n-text>
                   <n-input v-model:value="memoryXms" size="small" placeholder="例如 1G" class="memory-input" />
                 </div>
-                <n-button type="primary" size="small" :loading="memorySaving" @click="saveMemory">
+                <n-button v-if="authStore.can('server_max_mem')" type="primary" size="small" :loading="memorySaving" @click="saveMemory">
                   儲存記憶體
                 </n-button>
               </n-space>
             </n-card>
 
-            <n-card v-if="isRoot" title="JVM ARGS" class="info-card fade-in-up" style="animation-delay: 0.25s">
+            <n-card v-if="authStore.can('can_edit_server_args')" title="JVM ARGS" class="info-card fade-in-up" style="animation-delay: 0.25s">
               <n-space vertical>
                 <n-text depth="3">下次啟動生效</n-text>
-                <n-text type="warning" class="jvm-note">只有 Root 可以修改；參數錯誤可能導致伺服器無法啟動</n-text>
+                <n-text type="warning" class="jvm-note">參數錯誤可能導致伺服器無法啟動</n-text>
                 <n-input
                   v-model:value="jvmArgs"
                   type="textarea"
@@ -844,12 +849,12 @@ onMounted(() => {
               </n-text>
             </div>
             <n-button
-              v-if="!isVanilla"
+              v-if="!isVanilla && authStore.can('max_mods_count')"
               class="add-mod-btn"
               size="small"
               type="primary"
               ghost
-              :disabled="isInstalling || installFailed"
+              :disabled="modsLoading || modLimitReached || isInstalling || installFailed"
               @click="showModBrowser = true"
             >
               <template #icon
@@ -857,6 +862,7 @@ onMounted(() => {
               ></template>
               新增模組
             </n-button>
+            <n-text v-if="!isVanilla && authStore.can('max_mods_count') && modLimitReached" depth="3">已達模組數量上限</n-text>
             <n-input
               v-model:value="modSearch"
               size="small"
@@ -986,6 +992,7 @@ onMounted(() => {
 
       <!-- 新增模組：Modrinth 搜尋 -->
       <n-modal
+        v-if="authStore.can('max_mods_count')"
         v-model:show="showModBrowser"
         preset="card"
         title="新增模組"
@@ -999,6 +1006,7 @@ onMounted(() => {
         />
       </n-modal>
       <ModInstallModal
+        v-if="authStore.can('max_mods_count')"
         v-model:show="showInstallModal"
         :mod="selectedMod"
         :servers="installTargets"

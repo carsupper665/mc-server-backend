@@ -17,7 +17,7 @@ it.each([
     ['missing permissions', {}, false],
     ['denied', { permissions: { can_back_up_server: false } }, false],
     ['allowed', { permissions: { can_back_up_server: true } }, true],
-    ['Root', { permissions: { unlimited: true, can_back_up_server: true } }, true],
+    ['Root', { permissions: { unlimited: true } }, true],
 ])('shows the backup button according to profile permissions: %s', async (_, user, allowed) => {
     const pinia = createPinia();
     useAuthStore(pinia).user = user;
@@ -44,7 +44,7 @@ it.each([
     ['missing permissions', {}, false],
     ['denied', { permissions: { can_back_up_server: false } }, false],
     ['allowed', { permissions: { can_back_up_server: true } }, true],
-    ['Root', { permissions: { unlimited: true, can_back_up_server: true } }, true],
+    ['Root', { permissions: { unlimited: true } }, true],
 ])('shows restore only when backup is allowed: %s', async (_, user, allowed) => {
     api.get.mockResolvedValue({ backups: ['20261114_120000'] });
     const pinia = createPinia();
@@ -110,7 +110,7 @@ const threeBackups = ['20261114_120000', '20261113_120000', '20261115_120000'];
 
 it.each([
     ['allowed', vip, ['20261114_120000'], '1 / 3'],
-    ['Root', { permissions: { unlimited: true, can_back_up_server: true } }, ['a', 'b'], '2 / 不限'],
+    ['Root', { permissions: { unlimited: true } }, ['a', 'b'], '2 / 不限'],
     ['denied', { permissions: { can_back_up_server: false, max_back_up_count: 0 } }, [], null],
 ])('shows backup count against the limit: %s', async (_, user, backups, text) => {
     const wrapper = await mountBackups(user, backups);
@@ -147,7 +147,7 @@ it('confirms before rotating the oldest backup and does nothing when cancelled',
 });
 
 it('Root never gets the rotation warning', async () => {
-    const wrapper = await mountBackups({ permissions: { unlimited: true, can_back_up_server: true } }, threeBackups);
+    const wrapper = await mountBackups({ permissions: { unlimited: true } }, threeBackups);
     await wrapper.vm.$.setupState.handleBackup();
     expect(wrapper.vm.$.setupState.showBackupConfirmModal).toBe(false);
     wrapper.unmount();

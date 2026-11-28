@@ -1,6 +1,6 @@
 <script setup>
 import { computed, h, onMounted, ref } from 'vue';
-import { RouterLink } from 'vue-router';
+import { useRouter } from 'vue-router';
 import {
   NAlert, NButton, NCard, NDataTable, NForm, NFormItem, NIcon, NInput, NModal, NSelect, NSpace, NTag, NText, useMessage,
 } from 'naive-ui';
@@ -11,7 +11,7 @@ import { roleName, roleOptions } from '../utils/roles';
 
 const message = useMessage();
 const authStore = useAuthStore();
-const isRoot = computed(() => authStore.isAdmin);
+const router = useRouter();
 
 const users = ref([]);
 const loading = ref(false);
@@ -26,7 +26,6 @@ const formatDate = value => {
 };
 
 const fetchUsers = async () => {
-  if (!isRoot.value) return;
   loading.value = true;
   try {
     const res = await api.get('/op/v1/users', { silent: true });
@@ -131,8 +130,14 @@ const sendEdit = async () => {
     message.success('使用者已更新');
     showEdit.value = false;
     confirmSelfRole.value = false;
+    if (isSelf(editing.value)) {
+      await authStore.fetchUser().catch(() => {});
+      if (!authStore.isLoggedIn || !authStore.can('can_add_user')) {
+        await router.replace(authStore.isLoggedIn ? { name: 'Forbidden' } : { name: 'Login' });
+        return;
+      }
+    }
     await fetchUsers();
-    if (isSelf(editing.value)) await authStore.fetchUser().catch(() => {});
   } catch (err) {
     message.error('更新失敗: ' + getSanitizedErrorMessage(err));
   } finally {
@@ -224,15 +229,8 @@ onMounted(fetchUsers);
 </script>
 
 <template>
-  <div class="admin-users-view">
-    <n-space v-if="!isRoot" vertical :size="20" role="status">
-      <n-text>沒有權限查看此頁面</n-text>
-      <RouterLink to="/">
-        <n-button>返回 Dashboard</n-button>
-      </RouterLink>
-    </n-space>
-
-    <n-space v-else vertical :size="24">
+  <div v-if="authStore.can('can_add_user')" class="admin-users-view">
+    <n-space vertical :size="24">
       <n-space justify="space-between" align="center">
         <div>
           <h2 class="title">USER MANAGEMENT</h2>
