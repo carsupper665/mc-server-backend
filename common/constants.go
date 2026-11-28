@@ -3,7 +3,7 @@ package common
 
 const (
 	Version                 = "v1.1.2"
-	Build                   = "-beta-1.3r11"
+	Build                   = "-beta-1.4r3"
 	ColorBuild              = ColorBrightYellow + Build + ColorReset
 	SystemName              = "Server Controller"
 	ClientHeader            = "C-MPMC-APP-Header" //device id
