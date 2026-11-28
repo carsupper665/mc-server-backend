@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue';
-import { NCard, NButton, NIcon, NText, NSpace, NModal, NInput, useMessage } from 'naive-ui';
+import { NCard, NButton, NIcon, NText, NSpace, NModal, NInput, NPopconfirm, useMessage } from 'naive-ui';
 import { SaveOutlined } from '@vicons/antd';
 import api, { getSanitizedErrorMessage } from '../api';
 import { useActivityLogStore } from '../store/activityLog';
@@ -55,6 +55,8 @@ const showRecoverModal = ref(false);
 const recoverConfirmText = ref('');
 const recoveringBackup = ref(null);
 const isRecovering = ref(false);
+const deletingBackup = ref(null);
+const deleteDisabled = computed(() => isBackingUp.value || isRecovering.value || !!deletingBackup.value);
 
 const fetchBackups = async () => {
   loading.value = true;
@@ -78,7 +80,7 @@ const handleBackup = async () => {
   }
 
   // 伺服器已停止且未達上限，直接執行備份
-  await executeBackup();
+  await confirmBackup();
 };
 
 const confirmBackup = async () => {
@@ -171,6 +173,7 @@ const openRecoverModal = backup => {
 };
 
 const confirmRecover = async () => {
+  if (deletingBackup.value) return;
   if (recoverConfirmText.value !== 'CONFIRM') {
     message.warning('請輸入 CONFIRM 以確認還原操作');
     return;
@@ -192,6 +195,23 @@ const confirmRecover = async () => {
     activityLog.logError('還原備份', props.serverId, errorMsg);
   } finally {
     isRecovering.value = false;
+  }
+};
+
+const deleteBackup = async backup => {
+  if (!canBackup.value || deleteDisabled.value) return;
+
+  deletingBackup.value = backup.name;
+  try {
+    await api.delete(
+      `/api/v1/server/backup/${encodeURIComponent(props.serverId)}/${encodeURIComponent(backup.name)}`,
+      { timeout: 600000, silent: true },
+    );
+    await fetchBackups();
+  } catch (err) {
+    message.error('刪除備份失敗: ' + getSanitizedErrorMessage(err));
+  } finally {
+    deletingBackup.value = null;
   }
 };
 
@@ -236,7 +256,22 @@ defineExpose({ fetchBackups });
         <div v-else-if="backups.length === 0" class="empty-backups">No backups found</div>
         <div v-for="b in backups" :key="b.name" class="backup-item">
           <n-text class="backup-name">{{ b.name }}</n-text>
-          <n-button v-if="canBackup" size="tiny" ghost type="warning" @click="openRecoverModal(b)"> 還原 </n-button>
+          <n-space v-if="canBackup">
+            <n-button size="tiny" ghost type="warning" :disabled="!!deletingBackup" @click="openRecoverModal(b)">還原</n-button>
+            <n-popconfirm
+              :disabled="deleteDisabled"
+              positive-text="確認刪除"
+              negative-text="取消"
+              @positive-click="deleteBackup(b)"
+            >
+              <template #trigger>
+                <n-button size="tiny" ghost type="error" :loading="deletingBackup === b.name" :disabled="deleteDisabled">
+                  刪除
+                </n-button>
+              </template>
+              確定刪除備份 <strong>{{ b.name }}</strong>？
+            </n-popconfirm>
+          </n-space>
         </div>
       </div>
     </n-card>

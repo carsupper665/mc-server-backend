@@ -113,6 +113,7 @@ func main() {
 		})
 	}))
 
+	server.Use(common.TxGuard())
 	server.Use(middleware.RequestId())
 	middleware.SetUpLogger(server)
 
@@ -141,6 +142,7 @@ func main() {
 	var shutdownOnce sync.Once
 	triggerShutdown := func(reason string) {
 		shutdownOnce.Do(func() {
+			common.RollbackOpenTxs()
 			if err := service.ShutdownModpackSessions(); err != nil {
 				logger.Errorf("Save modpack sessions: %v", err)
 			}

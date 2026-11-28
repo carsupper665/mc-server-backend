@@ -8,8 +8,8 @@ import { useAuthStore } from '../store/auth';
 
 const messages = vi.hoisted(() => ({ info: vi.fn(), error: vi.fn(), success: vi.fn() }));
 vi.mock('naive-ui', async () => ({ ...await vi.importActual('naive-ui'), useMessage: () => messages }));
-vi.mock('../api', async () => ({ default: { get: vi.fn(), post: vi.fn() }, getSanitizedErrorMessage: (await vi.importActual('../utils/errorMapping')).extractAndSanitizeError }));
-beforeEach(() => { vi.clearAllMocks(); api.get.mockResolvedValue({ backups: [] }); api.post.mockResolvedValue({}); });
+vi.mock('../api', async () => ({ default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() }, getSanitizedErrorMessage: (await vi.importActual('../utils/errorMapping')).extractAndSanitizeError }));
+beforeEach(() => { vi.clearAllMocks(); api.get.mockResolvedValue({ backups: [] }); api.post.mockResolvedValue({}); api.delete.mockResolvedValue({}); });
 afterEach(() => { vi.useRealTimers(); });
 
 it.each([
@@ -46,19 +46,10 @@ it.each([
     ['allowed', { permissions: { can_back_up_server: true } }, true],
     ['Root', { permissions: { unlimited: true } }, true],
 ])('shows restore only when backup is allowed: %s', async (_, user, allowed) => {
-    api.get.mockResolvedValue({ backups: ['20261114_120000'] });
-    const pinia = createPinia();
-    useAuthStore(pinia).user = user;
-    const wrapper = shallowMount(ServerBackups, {
-        props: { serverId: 'test' },
-        global: {
-            plugins: [pinia],
-            stubs: { Card: { template: '<div><slot name="header-extra" /><slot /></div>' } },
-        },
-    });
-    await flushPromises();
+    const wrapper = await mountBackups(user, ['20261114_120000']);
     const restores = wrapper.findAll('.backup-item').flatMap(item => item.findAllComponents({ name: 'Button' }).filter(button => button.attributes('type') === 'warning'));
     expect(restores).toHaveLength(allowed ? 1 : 0);
+    expect(wrapper.findAllComponents({ name: 'Popconfirm' })).toHaveLength(allowed ? 1 : 0);
     wrapper.unmount();
 });
 
@@ -99,7 +90,10 @@ const mountBackups = async (user, backups, props = {}) => {
         global: {
             plugins: [pinia],
             renderStubDefaultSlot: true,
-            stubs: { Card: { template: '<div><slot name="header" /><slot name="header-extra" /><slot /></div>' } },
+            stubs: {
+                Card: { template: '<div><slot name="header" /><slot name="header-extra" /><slot /></div>' },
+                Popconfirm: { name: 'Popconfirm', props: ['disabled'], template: '<div><slot name="trigger" /><slot /></div>' },
+            },
         },
     });
     await flushPromises();
@@ -143,6 +137,77 @@ it('confirms before rotating the oldest backup and does nothing when cancelled',
     await state.handleBackup();
     await state.confirmBackup();
     expect(api.post).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+});
+
+it('deletes after confirmation and reloads the list and count', async () => {
+    const name = '20261114_120000';
+    const wrapper = await mountBackups(vip, [name], { isServerRunning: true });
+    const confirm = wrapper.findComponent({ name: 'Popconfirm' });
+    expect(confirm.text()).toContain(name);
+    confirm.vm.$emit('negative-click');
+    await flushPromises();
+    expect(api.delete).not.toHaveBeenCalled();
+
+    api.get.mockResolvedValueOnce({ backups: [] });
+    confirm.vm.$emit('positive-click');
+    await flushPromises();
+    expect(api.delete).toHaveBeenCalledWith(`/api/v1/server/backup/test/${name}`, { timeout: 600000, silent: true });
+    expect(api.get).toHaveBeenCalledTimes(2);
+    expect(wrapper.findAll('.backup-item')).toHaveLength(0);
+    expect(wrapper.find('.backup-count').text()).toBe('0 / 3');
+    wrapper.unmount();
+});
+
+it('shows a deletion error and keeps the list', async () => {
+    const wrapper = await mountBackups(vip, ['20261114_120000']);
+    api.delete.mockRejectedValueOnce(new Error('delete failed'));
+    wrapper.findComponent({ name: 'Popconfirm' }).vm.$emit('positive-click');
+    await flushPromises();
+    expect(messages.error).toHaveBeenCalledWith('刪除備份失敗: delete failed');
+    expect(api.get).toHaveBeenCalledTimes(1);
+    expect(wrapper.findAll('.backup-item')).toHaveLength(1);
+    wrapper.unmount();
+});
+
+it('blocks deletion during a restore', async () => {
+    const wrapper = await mountBackups(vip, ['20261114_120000']);
+    const state = wrapper.vm.$.setupState;
+    state.openRecoverModal({ name: '20261114_120000' });
+    state.recoverConfirmText = 'CONFIRM';
+    let finishRestore;
+    api.post.mockReturnValueOnce(new Promise(resolve => { finishRestore = resolve; }));
+    const restore = state.confirmRecover();
+    await flushPromises();
+    const confirm = wrapper.findComponent({ name: 'Popconfirm' });
+    expect(confirm.props('disabled')).toBe(true);
+    confirm.vm.$emit('positive-click');
+    expect(api.delete).not.toHaveBeenCalled();
+    finishRestore({});
+    await restore;
+    wrapper.unmount();
+});
+
+it('blocks deletion while creating a backup', async () => {
+    const wrapper = await mountBackups(vip, ['20261114_120000']);
+    let finishBackup;
+    api.post.mockReturnValueOnce(new Promise(resolve => { finishBackup = resolve; }));
+    const backup = wrapper.vm.$.setupState.handleBackup();
+    await flushPromises();
+
+    expect(api.post).toHaveBeenCalledTimes(1);
+    const confirm = wrapper.findComponent({ name: 'Popconfirm' });
+    const button = confirm.findComponent({ name: 'Button' });
+    expect(button.props('disabled')).toBe(true);
+    expect(confirm.props('disabled')).toBe(true);
+    confirm.vm.$emit('positive-click');
+    expect(api.delete).not.toHaveBeenCalled();
+
+    finishBackup({});
+    await backup;
+    await flushPromises();
+    expect(button.props('disabled')).toBe(false);
+    expect(confirm.props('disabled')).toBe(false);
     wrapper.unmount();
 });
 

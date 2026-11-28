@@ -645,6 +645,42 @@ func (sc *ServerController) SaveRollBack(c *gin.Context) {
 	c.Status(200)
 }
 
+func (sc *ServerController) DeleteBackup(c *gin.Context) {
+	_, _, uid, err := getPayloadAndId(c)
+	if err != nil {
+		c.JSON(401, gin.H{"error": "Unauthorized"})
+		return
+	}
+
+	perm, isRoot, status, body := userPermission(uid)
+	if status != 0 {
+		c.JSON(status, body)
+		return
+	}
+	if !isRoot && !perm.CanBackUpServer {
+		c.JSON(http.StatusForbidden, gin.H{"error": "沒有刪除備份的權限", "code": "PERM_BACKUP_DENIED"})
+		return
+	}
+
+	serverInfo, err := model.GetServerByID(uid, c.Param("server_id"))
+	if err != nil {
+		serverLookupError(c, err)
+		return
+	}
+
+	switch err := sc.svc.DeleteBackup(c, serverInfo.SystemPath, strings.TrimPrefix(c.Param("file_name"), "/")); {
+	case err == nil:
+		c.Status(http.StatusOK)
+	case errors.Is(err, service.ErrInvalidBackupName):
+		c.JSON(400, gin.H{"error": "Invalid backup name", "code": "INVALID_BACKUP_NAME"})
+	case errors.Is(err, os.ErrNotExist):
+		c.JSON(404, gin.H{"error": "Backup not found"})
+	default:
+		common.LogError(c.Request.Context(), "DeleteBackup error: "+err.Error())
+		c.JSON(500, gin.H{"error": "Failed to delete backup"})
+	}
+}
+
 func NewServerController(svc *service.ServerService) *ServerController {
 	return &ServerController{svc: svc}
 }

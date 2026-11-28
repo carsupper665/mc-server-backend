@@ -269,6 +269,7 @@ type ServerManager struct {
 	servers        map[string]*Server
 	availablePorts []int
 	usingPorts     map[int]string //port -> server ID
+	backupMu       sync.Mutex
 	mu             sync.RWMutex
 }
 
@@ -334,10 +335,32 @@ func (sm *ServerManager) CleanUpHook() *common.ErrCleanUpStack {
 
 var backupNamePattern = regexp.MustCompile(`^[0-9]{8}_[0-9]{6}$`)
 
+func validBackupName(fileName string) bool {
+	return fileName != "" && fileName != "." && fileName != ".." && !strings.ContainsAny(fileName, `/\`) && filepath.Base(fileName) == fileName && backupNamePattern.MatchString(fileName)
+}
+
+func backupPath(workDir, fileName string) (string, error) {
+	backupDir := filepath.Join(workDir, "backup")
+	src := filepath.Join(backupDir, fileName)
+	// Check the backup directory and the entry without following symlinks.
+	for _, path := range []string{backupDir, src} {
+		info, err := os.Lstat(path)
+		if err != nil {
+			return "", err
+		}
+		if !info.IsDir() {
+			return "", ErrInvalidBackupName
+		}
+	}
+	return src, nil
+}
+
 func (sm *ServerManager) ServerSaveRollBack(sid, fileName, workDir string) error {
-	if fileName == "" || fileName == "." || fileName == ".." || strings.ContainsAny(fileName, `/\`) || filepath.Base(fileName) != fileName || !backupNamePattern.MatchString(fileName) {
+	if !validBackupName(fileName) {
 		return ErrInvalidBackupName
 	}
+	sm.backupMu.Lock()
+	defer sm.backupMu.Unlock()
 
 	sm.mu.RLock()
 	srv, exists := sm.servers[sid]
@@ -347,23 +370,10 @@ func (sm *ServerManager) ServerSaveRollBack(sid, fileName, workDir string) error
 		return ErrServerRunning
 	}
 
-	backupDir := filepath.Join(workDir, "backup")
-	src := filepath.Join(backupDir, fileName)
-	rel, err := filepath.Rel(backupDir, src)
-	if err != nil || strings.HasPrefix(rel, "..") {
-		return ErrInvalidBackupName
+	src, err := backupPath(workDir, fileName)
+	if err != nil {
+		return err
 	}
-	// Do not let a symlink turn a single path segment into an external path.
-	for _, path := range []string{backupDir, src} {
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		if !info.IsDir() {
-			return ErrInvalidBackupName
-		}
-	}
-
 	level, err := os.Lstat(filepath.Join(src, "level.dat"))
 	if errors.Is(err, os.ErrNotExist) {
 		return ErrInvalidBackup

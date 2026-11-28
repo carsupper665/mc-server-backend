@@ -2,6 +2,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
 )
 
 const (
@@ -78,6 +82,32 @@ func (s *ServerService) SendCommand(sid string, command string) error {
 
 func (s *ServerService) Backup(sid, workDir string) error {
 	return s.mgr.BackUp(sid, workDir)
+}
+
+func (s *ServerService) DeleteBackup(c *gin.Context, workDir, fileName string) error {
+	if !validBackupName(fileName) {
+		return ErrInvalidBackupName
+	}
+	s.mgr.backupMu.Lock()
+	defer s.mgr.backupMu.Unlock()
+
+	path, err := backupPath(workDir, fileName)
+	if err != nil {
+		return err
+	}
+	tx, err := common.NewTx(c, []string{path}, func(ctx context.Context) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return os.RemoveAll(path)
+	}, 10*time.Minute)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return errors.Join(err, tx.Rollback())
+	}
+	return nil
 }
 
 func (s *ServerService) RollBackSave(sid, file, workDir string) error {

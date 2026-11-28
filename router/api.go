@@ -60,6 +60,8 @@ func SetAPIRouter(router *gin.Engine, serverController *controller.ServerControl
 
 		serverApi.GET("/list/backup/:server_id", c.ListServerBackup)
 		serverApi.POST("/backup/:server_id", c.Backup)
+		// Let backup name validation reject decoded slashes in the file name.
+		serverApi.DELETE("/backup/:server_id/*file_name", c.DeleteBackup)
 		serverApi.POST("/recover", c.SaveRollBack)
 
 		serverApi.POST("/property/:server_id", c.GetServerProperties)
