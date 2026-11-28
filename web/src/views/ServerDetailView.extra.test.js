@@ -2,10 +2,15 @@
 import { shallowMount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { nextTick } from 'vue';
+import { NButton, NSelect } from 'naive-ui';
 import ServerDetailView from './ServerDetailView.vue';
+import ModsView from './ModsView.vue';
+import ModBrowser from '../components/ModBrowser.vue';
 import { useAuthStore } from '../store/auth';
 import { useModInstallStore } from '../store/modInstall';
 import api from '../api';
+import { searchMods } from '../api/modrinth';
 
 const messages = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }));
 const push = vi.hoisted(() => vi.fn());
@@ -14,7 +19,10 @@ vi.mock('vue-router', () => ({ useRouter: () => ({ push }), RouterLink: { name: 
 vi.mock('../api', async () => ({ default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() }, getSanitizedErrorMessage: (await vi.importActual('../utils/errorMapping')).extractAndSanitizeError }));
 vi.mock('../components/ServerConsole.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('../components/MacroPanel.vue', () => ({ default: { template: '<div />' } }));
-vi.mock('../components/ModBrowser.vue', () => ({ default: { name: 'ModBrowser', template: '<div />' } }));
+vi.mock('../api/modrinth', () => ({
+    searchMods: vi.fn().mockResolvedValue({ hits: [], total_hits: 0 }),
+    getGameVersions: vi.fn().mockResolvedValue([]),
+}));
 vi.mock('../components/ModInstallModal.vue', () => ({ default: { name: 'ModInstallModal', props: ['show', 'mod', 'servers', 'presetServerId', 'installing'], template: '<div />' } }));
 
 const GB = 1024 * 1024 * 1024;
@@ -41,7 +49,10 @@ const mountDetail = async ({ detail, status = 'stopped', user = { role: 1, permi
     wrapper = shallowMount(ServerDetailView, { props: { id: 'test' }, global: {
             plugins: [pinia],
             renderStubDefaultSlot: true,
-            stubs: { Card: { props: ['title'], template: '<div><span>{{ title }}</span><slot name="header" /><slot /></div>' } },
+            stubs: {
+                Card: { props: ['title'], template: '<div><span>{{ title }}</span><slot name="header" /><slot /></div>' },
+                ModBrowser: false,
+            },
         },
     });
     await flushPromises();
@@ -96,6 +107,62 @@ it('shows installed mods against the mod limit and the add button only for modde
     await flushPromises();
     expect(wrapper.find('.mods-limit').text()).toBe('已安裝 0 / 不限');
     expect(wrapper.find('.add-mod-btn').exists()).toBe(false);
+});
+
+const loaderSelect = browser => browser.findAllComponents(NSelect).find(select => select.props('placeholder') === '載入器');
+
+const openModBrowser = async detail => {
+    await mountDetail({ detail });
+    wrapper.get('.tab-switcher').findAllComponents(NButton).find(button => button.text() === 'MODS').vm.$emit('click');
+    await nextTick();
+    wrapper.getComponent('.add-mod-btn').vm.$emit('click');
+    await nextTick();
+    return wrapper.getComponent(ModBrowser);
+};
+
+it.each([
+    ['Fabric', ['fabric']],
+    ['Forge', ['forge']],
+    ['NeoForge', ['neoforge']],
+    ['Unknown', []],
+    [undefined, []],
+])('uses the server loader %s for the initial mod search when supported', async (loader, expectedLoaders) => {
+    const browser = await openModBrowser({ mod_loader: loader, server_id: 'mcsfv-test', mc_version: '1.21.4' });
+
+    expect(loaderSelect(browser).props('value')).toEqual(expectedLoaders);
+    expect(searchMods).toHaveBeenNthCalledWith(1, expect.objectContaining({ loaders: expectedLoaders, versions: [] }));
+});
+
+it('allows changing, clearing and resetting the preset loader', async () => {
+    const browser = await openModBrowser({ mod_loader: 'Fabric' });
+    const select = loaderSelect(browser);
+
+    select.vm.$emit('update:value', ['forge']);
+    await flushPromises();
+    expect(searchMods).toHaveBeenLastCalledWith(expect.objectContaining({ loaders: ['forge'] }));
+
+    select.vm.$emit('update:value', []);
+    await flushPromises();
+    expect(searchMods).toHaveBeenLastCalledWith(expect.objectContaining({ loaders: [] }));
+
+    select.vm.$emit('update:value', ['fabric']);
+    await flushPromises();
+    browser.findAllComponents(NButton).find(button => button.text() === '重置').vm.$emit('click');
+    await nextTick();
+    expect(select.props('value')).toEqual([]);
+    expect(searchMods).toHaveBeenLastCalledWith(expect.objectContaining({ loaders: [] }));
+});
+
+it('leaves the initial loader filter empty on the standalone mods page', () => {
+    api.get.mockResolvedValue([]);
+    wrapper = shallowMount(ModsView, { global: {
+        plugins: [pinia],
+        renderStubDefaultSlot: true,
+        stubs: { ModBrowser: false },
+    } });
+
+    expect(loaderSelect(wrapper.getComponent(ModBrowser)).props('value')).toEqual([]);
+    expect(searchMods).toHaveBeenNthCalledWith(1, expect.objectContaining({ loaders: [] }));
 });
 
 it('installs a mod into this server through the shared queue and reloads the list', async () => {

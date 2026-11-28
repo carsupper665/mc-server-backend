@@ -992,7 +992,11 @@ onMounted(() => {
         :style="{ width: 'min(1200px, 96vw)' }"
         content-style="max-height: 75dvh; overflow-y: auto;"
       >
-        <ModBrowser v-if="showModBrowser" @add-mod="openModInstall" />
+        <ModBrowser
+          v-if="showModBrowser"
+          :preset-loaders="[String(displayPlatform).toLowerCase()]"
+          @add-mod="openModInstall"
+        />
       </n-modal>
       <ModInstallModal
         v-model:show="showInstallModal"

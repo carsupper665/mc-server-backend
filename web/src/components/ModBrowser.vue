@@ -8,6 +8,10 @@ import { SearchOutlined, ReloadOutlined, FilterOutlined } from '@vicons/antd';
 import { searchMods, getGameVersions } from '../api/modrinth';
 import ModCard from './ModCard.vue';
 
+const props = defineProps({
+  presetLoaders: { type: Array, default: () => [] }
+});
+
 const message = useMessage();
 const emit = defineEmits(['select-mod', 'add-mod']);
 
@@ -19,15 +23,6 @@ const totalHits = ref(0);
 const currentPage = ref(1);
 const pageSize = ref(20);
 
-// 過濾器
-const selectedLoaders = ref([]);
-const selectedVersion = ref(null);
-const sortBy = ref('relevance');
-
-// 版本選項 (動態載入)
-const gameVersions = ref([]);
-const loadingVersions = ref(false);
-
 // 載入器選項
 const loaderOptions = [
   { label: 'Fabric', value: 'fabric' },
@@ -35,6 +30,15 @@ const loaderOptions = [
   { label: 'NeoForge', value: 'neoforge' },
   { label: 'Quilt', value: 'quilt' }
 ];
+
+// 過濾器
+const selectedLoaders = ref(props.presetLoaders.filter(loader => loaderOptions.some(option => option.value === loader)));
+const selectedVersion = ref(null);
+const sortBy = ref('relevance');
+
+// 版本選項 (動態載入)
+const gameVersions = ref([]);
+const loadingVersions = ref(false);
 
 // 排序選項
 const sortOptions = [
