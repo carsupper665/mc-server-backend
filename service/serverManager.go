@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 var (
@@ -213,11 +214,15 @@ func (s *Server) ID() string {
 }
 
 func (s *Server) ReadLatestLog() string {
+	const maxLogBytes = 8 * 1024
 	data := s.logBuffer.String()
-	if len(data) > (1024 * 8) {
+	if len(data) > maxLogBytes {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return data[len(data)-(1024*8):]
+		data = data[len(data)-maxLogBytes:]
+		for len(data) > 0 && !utf8.RuneStart(data[0]) {
+			data = data[1:]
+		}
 	}
 	return data
 }

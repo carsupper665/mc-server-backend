@@ -20,13 +20,13 @@ func TestBuildLaunchArgs(t *testing.T) {
 		want   []string
 	}{
 		{"legacy record defaults to server.jar", Launch{MaxMem: "2048M", MinMem: "1024M"},
-			[]string{"-Xms1024M", "-Xmx2048M", "-jar", "server.jar"}},
-		{"jar with JVM args", Launch{Mode: LaunchJar, File: "forge-1.16.5-36.2.39.jar", MaxMem: "4G", MinMem: "1G", JVMArgs: []string{"-XX:+UseG1GC"}},
-			[]string{"-Xms1G", "-Xmx4G", "-XX:+UseG1GC", "-jar", "forge-1.16.5-36.2.39.jar"}},
+			[]string{"-Xms1024M", "-Xmx2048M", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-jar", "server.jar"}},
+		{"jar with JVM args", Launch{Mode: LaunchJar, File: "forge-1.16.5-36.2.39.jar", MaxMem: "4G", MinMem: "1G", JVMArgs: []string{"-XX:+UseG1GC", "-Dfile.encoding=MS950"}},
+			[]string{"-Xms1G", "-Xmx4G", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-XX:+UseG1GC", "-Dfile.encoding=MS950", "-jar", "forge-1.16.5-36.2.39.jar"}},
 		{"args file", Launch{Mode: LaunchArgs, File: "libraries/net/neoforged/neoforge/21.1.77/win_args.txt", MaxMem: "4G", MinMem: "1G"},
-			[]string{"-Xms1G", "-Xmx4G", "@libraries/net/neoforged/neoforge/21.1.77/win_args.txt", "nogui"}},
+			[]string{"-Xms1G", "-Xmx4G", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "@libraries/net/neoforged/neoforge/21.1.77/win_args.txt", "nogui"}},
 		{"args mode without file falls back to jar", Launch{Mode: LaunchArgs, MaxMem: "1G", MinMem: "1G"},
-			[]string{"-Xms1G", "-Xmx1G", "-jar", "server.jar"}},
+			[]string{"-Xms1G", "-Xmx1G", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-jar", "server.jar"}},
 	}
 	for _, c := range cases {
 		if got := BuildLaunchArgs(c.launch); !reflect.DeepEqual(got, c.want) {
@@ -126,7 +126,7 @@ func TestServerStartWritesPortToProperties(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 		args, _ = os.ReadFile(filepath.Join(workDir, "args.txt"))
 	}
-	if strings.TrimSpace(string(args)) != "-Xms1G -Xmx1G @libraries/x/win_args.txt nogui" {
+	if strings.TrimSpace(string(args)) != "-Xms1G -Xmx1G -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 @libraries/x/win_args.txt nogui" {
 		t.Fatalf("args: %q", args)
 	}
 	props, _ := os.ReadFile(filepath.Join(workDir, "server.properties"))

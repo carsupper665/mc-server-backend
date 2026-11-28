@@ -46,7 +46,13 @@ func NormalizeLaunch(mode, file string) (string, string) {
 // BuildLaunchArgs builds the java command-line arguments (without the executable).
 func BuildLaunchArgs(l Launch) []string {
 	mode, file := NormalizeLaunch(l.Mode, l.File)
-	args := []string{"-Xms" + l.MinMem, "-Xmx" + l.MaxMem}
+	args := []string{
+		"-Xms" + l.MinMem,
+		"-Xmx" + l.MaxMem,
+		"-Dfile.encoding=UTF-8",
+		"-Dstdout.encoding=UTF-8",
+		"-Dstderr.encoding=UTF-8",
+	}
 	args = append(args, l.JVMArgs...)
 	if mode == LaunchArgs {
 		return append(args, "@"+file, "nogui")
