@@ -277,8 +277,28 @@ Modpack import:
   Downloads require HTTPS.
 
 Auto update:
-- `AUTO_UPDATE`: Enable GitHub release auto-update when `true`.
+- `AUTO_UPDATE`: Enable GitHub release auto-update on Windows when `true`.
+  Run `main.exe` from the command line. It launches the backend in the same
+  console and waits for it to shut down on Ctrl+C.
 - `UPDATE_BETA`: If `true`, use beta/prerelease tags when auto-updating.
+
+The Windows backend downloads and verifies newer releases, then checks every
+five minutes for running Minecraft servers or active installations. As soon as
+the backend is idle at a check, it replaces the executable and shuts down. The
+launcher waits for it to exit and then starts the replacement, inheriting the
+same working directory, arguments and console streams. The download
+(`main_new.exe`), backup and `update-state.json` live next to the executable.
+After saving the new update record, the updater tries to remove the previous
+record's backup. Windows may keep a backup in use by the launcher.
+
+If the first backend process after an update exits in under one minute or fails
+to start, the launcher restores and starts the backup. Ctrl+C and SIGTERM skip
+rollback. The recorded installed and failed releases are skipped on subsequent
+update checks. Rollback only restores the executable. A hang or failure after
+one minute requires manual recovery. Shutdown can still interrupt a backup or
+restore that exceeds the shutdown timeout. The launcher itself stays on its
+original version until manually restarted. Upgrade manually once when migrating
+from a release that predates this launcher.
 
 Root user bootstrap:
 - `CREATE_ROOT_USER`: When `true`, auto-creates a root user on startup.

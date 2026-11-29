@@ -674,6 +674,18 @@ func (sm *ServerManager) cleanup(sid string) {
 	}
 }
 
+// HasRunningServers reports whether any managed Minecraft server is running.
+func (sm *ServerManager) HasRunningServers() bool {
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
+	for _, srv := range sm.servers {
+		if srv.Status() == "running" {
+			return true
+		}
+	}
+	return false
+}
+
 func (sm *ServerManager) isRunning(sid string) bool {
 	sm.mu.RLock()
 	srv, exists := sm.servers[sid]

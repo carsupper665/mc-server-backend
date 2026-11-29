@@ -414,6 +414,20 @@ func PruneModpackSessions() error {
 	return nil
 }
 
+// HasActiveInstalls reports whether an in-memory installation is still working.
+func HasActiveInstalls() bool {
+	modpackSessions.Lock()
+	defer modpackSessions.Unlock()
+	for _, session := range modpackSessions.items {
+		select {
+		case <-session.done:
+		default:
+			return true
+		}
+	}
+	return false
+}
+
 func ShutdownModpackSessions() error {
 	modpackSessions.Lock()
 	modpackSessions.stopping = true

@@ -9,6 +9,8 @@
 *.dylib
 *.db
 *.bk
+update-state.json
+update-state-*.tmp
 
 # Test binary, built with `go test -c`
 *.test

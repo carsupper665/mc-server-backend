@@ -14,7 +14,6 @@ import (
 	"go-backend/service"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"strconv"
 	"sync"
@@ -36,11 +35,19 @@ func main() {
 	if err != nil {
 		fmt.Println(err)
 	}
+	autoUpdate, _ := strconv.ParseBool(os.Getenv("AUTO_UPDATE"))
+	if autoUpdate && os.Getenv(service.UpdateChildEnv) != "1" {
+		os.Exit(service.RunUpdateLauncher())
+	}
+	os.Exit(runBackend())
+}
+
+func runBackend() (exitCode int) {
 	common.LoadEnv()
 
 	// Setup logger
 	common.SetupLogger()
-	err = common.IntiLogger("system")
+	err := common.IntiLogger("system")
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -73,18 +80,6 @@ func main() {
 	errUpLog := model.InitUpdateLogTable()
 	if errUpLog != nil {
 		logger.Fatal("failed to init update log table: %s", errUpLog.Error())
-	} else {
-		updateErr := service.CheckForUpdates()
-		//var updateErr error = service.ErrAlreadyLatest
-		if updateErr != nil {
-			if !errors.Is(updateErr, service.ErrAlreadyLatest) && !errors.Is(updateErr, service.ErrUpdateDisabled) {
-				logger.Errorf("Update check failed: %s", updateErr.Error())
-			}
-		} else {
-			logger.Info("Application updated successfully, please restart the application.")
-			return
-		}
-
 	}
 
 	// check root user
@@ -136,12 +131,19 @@ func main() {
 	c := controller.NewServerController(svc)
 	router.SetRouter(server, c)
 
+	sigCtx, stopSig := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSig()
+	updateCtx, cancelUpdates := context.WithCancel(sigCtx)
+	defer cancelUpdates()
+
 	// unified manual shutdown trigger for non-signal paths.
 	manualCtx, manualCancel := context.WithCancel(context.Background())
 	defer manualCancel()
 	var shutdownOnce sync.Once
-	triggerShutdown := func(reason string) {
+	triggerShutdown := func(reason string, code int) {
 		shutdownOnce.Do(func() {
+			exitCode = code
+			cancelUpdates()
 			common.RollbackOpenTxs()
 			if err := service.ShutdownModpackSessions(); err != nil {
 				logger.Errorf("Save modpack sessions: %v", err)
@@ -159,6 +161,19 @@ func main() {
 		})
 	}
 
+	busy := func() bool { return mgr.HasRunningServers() || service.HasActiveInstalls() }
+	onUpdate := func() { triggerShutdown("auto-update", service.UpdateExitCode) }
+	if err := service.CheckForUpdates(updateCtx, busy); err == nil {
+		onUpdate()
+		return
+	} else if !errors.Is(err, service.ErrAlreadyLatest) && !errors.Is(err, service.ErrUpdateDisabled) {
+		logger.Errorf("Update check failed: %s", err.Error())
+	}
+	if sigCtx.Err() != nil {
+		triggerShutdown("signal", 0)
+		return
+	}
+
 	// 背景事件 初始化
 	common.InitEventLoop()
 	common.EL.Start()
@@ -166,7 +181,7 @@ func main() {
 		logger.Fatal("failed to register Clear-Tokens event: " + err.Error())
 		return
 	}
-	if err := eventRegister(triggerShutdown); err != nil {
+	if err := eventRegister(service.BuildUpdateChecker(updateCtx, busy, onUpdate)); err != nil {
 		logger.Fatal("failed to register events: " + err.Error())
 		return
 	}
@@ -202,20 +217,16 @@ func main() {
 		serverErrCh <- nil
 	}()
 
-	//  system signals are routed to the same shutdown path.
-	sigCtx, stopSig := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stopSig()
-
 	select {
 	case <-sigCtx.Done():
-		triggerShutdown("signal")
+		triggerShutdown("signal", 0)
 	case <-manualCtx.Done():
 		// triggered by non-signal shutdown sources.
 	case err := <-serverErrCh:
 		if err != nil {
 			logger.Errorf("failed to start HTTP server: %s", err.Error())
 		}
-		triggerShutdown("HTTP server stopped")
+		triggerShutdown("HTTP server stopped", 0)
 	}
 
 	common.EL.StopEventLoop()
@@ -226,53 +237,19 @@ func main() {
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {
 		logger.Errorf("HTTP server shutdown error: %s", err.Error())
 	}
+	return
 }
 
-func eventRegister(triggerShutdown func(reason string)) error {
+func eventRegister(upf func() error) error {
 	if err := common.EL.RegisterEvent("Modpack-Session-Cleanup", service.PruneModpackSessions, time.Minute, -1); err != nil {
 		return err
 	}
-	upf := service.BuildUpdateChecker(func() {
-		err := restartApplication()
-		if err != nil {
-			logger.Errorf("failed to restart application: %s", err.Error())
-			return
-		}
-		triggerShutdown("auto-update")
-	})
-
 	if err := common.EL.RegisterEvent("Auto-Update", upf, 24*3*time.Hour, -1); err != nil {
 		logger.Errorf("failed to register update checker: %s", err.Error())
 	}
 
 	if err := common.EL.RegisterEvent("Mod-Version-AutoSync", service.SyncInstalledModVersions, 24*time.Hour, -1); err != nil {
 		logger.Errorf("failed to register mod version auto-sync: %s", err.Error())
-	}
-
-	return nil
-}
-
-// restartApplication 重啟應用程式
-func restartApplication() error {
-	executable, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("failed to get executable path: %w", err)
-	}
-
-	args := os.Args[1:]
-	cmd := exec.Command(executable, args...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	cmd.Stdin = os.Stdin
-
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("failed to start new process: %w", err)
-	}
-
-	logger.Infof("New process started with PID: %d", cmd.Process.Pid)
-
-	if err := cmd.Process.Release(); err != nil {
-		return fmt.Errorf("failed to release new process: %w", err)
 	}
 
 	return nil

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -11,17 +12,17 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 )
 
 const (
-	tmpName = "main_new.exe"
-	curr    = "main.exe"
-	backup  = "main.exe.bk"
-	repo    = "carsupper665/mc-server-backend"
+	curr = "main.exe"
+	repo = "carsupper665/mc-server-backend"
 )
 
 var logPath = flag.String("update-log-name", "update", "specify the log name")
@@ -124,18 +125,25 @@ func newLogger(console, file io.Writer) *UpdateLogger {
 //}
 
 // performUpdate 執行更新檢查和下載
-func performUpdate(logger *common.SysLogger) error {
+func performUpdate(ctx context.Context, busy func() bool, logger *common.SysLogger) error {
+	enabled := common.GetEnvOrDefaultBool("AUTO_UPDATE", false)
+	if enabled && runtime.GOOS != "windows" {
+		logger.Info("Auto update is available on Windows only")
+		return ErrUpdateDisabled
+	}
 	_ = model.SetLastCheck(time.Now())
 
-	if UpdaterStatus.IsRunning() {
+	UpdaterStatus.mu.Lock()
+	if UpdaterStatus.running {
+		UpdaterStatus.mu.Unlock()
 		logger.Info("update already running, skipping...")
 		return ErrAlreadyStarted
 	}
-
-	UpdaterStatus.SetRunning(true)
+	UpdaterStatus.running = true
+	UpdaterStatus.mu.Unlock()
 	defer UpdaterStatus.SetRunning(false)
 
-	if !common.GetEnvOrDefaultBool("AUTO_UPDATE", false) {
+	if !enabled {
 		_ = model.SetStatus("auto update disabled")
 		return ErrUpdateDisabled
 	}
@@ -156,8 +164,23 @@ func performUpdate(logger *common.SysLogger) error {
 		}
 	}
 
-	if strings.EqualFold(r.TagName, common.Version+common.Build) {
-		_ = model.SetStatus("latest version")
+	if err := requireNewerRelease(r.TagName, common.Version+common.Build); err != nil {
+		if errors.Is(err, ErrAlreadyLatest) {
+			_ = model.SetStatus("latest version")
+		}
+		return err
+	}
+
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	state, err := readUpdateState(executable)
+	if err != nil {
+		return fmt.Errorf("read update state: %w", err)
+	}
+	if state.skips(r.TagName) {
+		logger.Infof("Skipping installed or rolled back version %s", r.TagName)
 		return ErrAlreadyLatest
 	}
 
@@ -170,8 +193,16 @@ func performUpdate(logger *common.SysLogger) error {
 		return err
 	}
 
-	if err := downloadAndApplyUpdate(dlUrl, hashString, logger); err != nil {
-		_ = model.SetStatus("update failed")
+	err = downloadAndApplyUpdate(ctx, dlUrl, hashString, filepath.Dir(executable), logger, func(staged string) error {
+		if err := waitForUpdateIdle(ctx, busy, 5*time.Minute); err != nil {
+			return err
+		}
+		return applyUpdate(executable, staged, r.TagName, state)
+	})
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			_ = model.SetStatus("update failed")
+		}
 		return err
 	}
 
@@ -199,14 +230,18 @@ func pickUpdateAsset(r *release) (url, hash string, err error) {
 }
 
 // CheckForUpdates 初次啟動時的更新檢查
-func CheckForUpdates() error {
+func CheckForUpdates(ctx context.Context, busy func() bool) error {
 	logger, err := common.NewSysLogger("updater", logPath, 50000)
 	if logger == nil || err != nil {
 		_ = model.WriteUpdateErrorLog("startup logger failed")
 		return errors.New("startup logger failed")
 	}
 
-	err = performUpdate(logger)
+	err = performUpdate(ctx, busy, logger)
+	if errors.Is(err, context.Canceled) {
+		// The startup caller treats disabled updates as a quiet skip.
+		return ErrUpdateDisabled
+	}
 	return err
 }
 
@@ -285,11 +320,15 @@ func fetchLatestBeta(logger *common.SysLogger) (*release, error) {
 	return latest, nil
 }
 
-func downloadAndApplyUpdate(url, expectedHash string, logger *common.SysLogger) error {
+func downloadAndApplyUpdate(ctx context.Context, url, expectedHash, dir string, logger *common.SysLogger, apply func(string) error) error {
 	logger.Info("Downloading update...")
 
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
 	client := &http.Client{Timeout: 30 * time.Minute}
-	resp, err := client.Get(url)
+	resp, err := client.Do(req)
 	if err != nil {
 		logger.Error("failed to download: " + err.Error())
 		return err
@@ -302,26 +341,19 @@ func downloadAndApplyUpdate(url, expectedHash string, logger *common.SysLogger) 
 		return err
 	}
 
-	tmpFile, err := os.Create(tmpName)
+	tmpFile, err := os.Create(filepath.Join(dir, "main_new.exe"))
 	if err != nil {
 		logger.Error("failed to create temp file: " + err.Error())
 		return err
 	}
-
-	var downloadErr error
-	defer func() {
-		tmpFile.Close()
-		if downloadErr != nil {
-			os.Remove(tmpName)
-		}
-	}()
+	defer os.Remove(tmpFile.Name())
+	defer tmpFile.Close()
 
 	hasher := sha256.New()
 	writer := io.MultiWriter(tmpFile, hasher)
 
 	written, err := io.Copy(writer, resp.Body)
 	if err != nil {
-		downloadErr = err
 		logger.Error("failed to save update: " + err.Error())
 		return err
 	}
@@ -330,7 +362,6 @@ func downloadAndApplyUpdate(url, expectedHash string, logger *common.SysLogger) 
 
 	// 同步到磁碟
 	if err := tmpFile.Sync(); err != nil {
-		downloadErr = err
 		logger.Error("failed to sync: " + err.Error())
 		return err
 	}
@@ -338,40 +369,34 @@ func downloadAndApplyUpdate(url, expectedHash string, logger *common.SysLogger) 
 	// 驗證 hash
 	hashSum := fmt.Sprintf("%x", hasher.Sum(nil))
 	if hashSum != expectedHash {
-		downloadErr = ErrHashMismatch
 		logger.Error(fmt.Sprintf("hash mismatch: expected %s got %s", expectedHash, hashSum))
 		return ErrHashMismatch
 	}
 
 	logger.Info("Hash verified successfully")
 
-	// 備份舊版本
-	if _, err := os.Stat(curr); err == nil {
-		logger.Info("Backing up old executable")
-		os.Remove(backup)
-		if err := os.Rename(curr, backup); err != nil {
-			logger.Error("failed to backup: " + err.Error())
-			return err
-		}
-	}
-
 	// 關閉檔案
 	if err := tmpFile.Close(); err != nil {
 		logger.Error("failed to close temp file: " + err.Error())
 		return err
 	}
-
-	// 替換執行檔
-	logger.Info("Replacing executable")
-	if err := os.Rename(tmpName, curr); err != nil {
-		logger.Error("failed to replace exe: " + err.Error())
-		return err
-	}
-
-	return nil
+	return apply(tmpFile.Name())
 }
 
-func BuildUpdateChecker(onUpdateSuccess func()) func() error {
+func waitForUpdateIdle(ctx context.Context, busy func() bool, interval time.Duration) error {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for ctx.Err() == nil && busy() {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+	return ctx.Err()
+}
+
+func BuildUpdateChecker(ctx context.Context, busy func() bool, onUpdateSuccess func()) func() error {
 	return func() error {
 		logger, err := common.NewSysLogger("checker", checkerLog, 50000)
 		if logger == nil || err != nil {
@@ -381,12 +406,12 @@ func BuildUpdateChecker(onUpdateSuccess func()) func() error {
 
 		logger.Info("Running scheduled update check...")
 
-		if err := performUpdate(logger); err != nil {
+		if err := performUpdate(ctx, busy, logger); err != nil {
 			if errors.Is(err, ErrAlreadyLatest) {
 				logger.Info("Already at latest version")
 			} else if errors.Is(err, ErrUpdateDisabled) {
 				logger.Info("Auto update is disabled")
-			} else {
+			} else if !errors.Is(err, context.Canceled) {
 				logger.Error("Update check failed: " + err.Error())
 			}
 		} else {
